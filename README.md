@@ -18,9 +18,34 @@ database file**, so state is shared and survives restarts.
 | `update_ticket_status` | `id`, `status` | the updated ticket |
 | `add_note` | `id`, `note` | the ticket with the note appended (timestamped, never overwrites) |
 | `delete_ticket` | `id` | confirmation |
+| `generate_types` | optional `id`, optional `outFile` | writes shared TS types + Zod schemas from contracts |
+| `generate_mock` | optional `outFile` | writes a runnable HTTP mock server from contracts |
 
 `status` is one of `pending`, `in_progress`, `done`, `blocked`. The optional `contract` is a JSON
 object — `path`, `method`, `request`, `response`, `statusCodes` — plus any extra fields you want.
+
+## Contracts that enforce themselves
+
+A `contract` isn't just documentation — `generate_types` and `generate_mock` turn it into working
+code, so the two sessions can't silently drift apart and the frontend never has to wait for the
+backend to exist.
+
+The `request` / `response` shapes can be written either way, and both are supported transparently:
+
+- **Shape-as-example** — `{ email: "user@example.com", name: "Ada" }`. Types are inferred from the
+  runtime types of the example values.
+- **JSON Schema** — `{ type: "object", required: ["id"], properties: { id: { type: "string" }, role: { type: "string", enum: ["admin","member"] } } }`. Honors `required`/optional and enums.
+
+**`generate_types`** writes a `.ts` file (default `./contracts.generated.ts`) with, per ticket, a
+`Ticket001Request`/`Ticket001Response` type and matching `ticket001RequestSchema`/`...ResponseSchema`
+Zod schemas. Both repos import this one file — when the backend changes a contract and regenerates,
+the frontend's build breaks on whatever no longer matches, instead of failing at runtime.
+
+**`generate_mock`** writes a dependency-free `mock-server.mjs` (default `./mock-server.mjs`) covering
+every contract that has a `path`. The frontend runs `node mock-server.mjs` and develops against
+live, correctly-shaped endpoints immediately. Each route returns an example response built from the
+contract; `POST`/`PUT`/`PATCH` routes return `400` for bodies missing required fields, and `:param`
+path segments are matched as wildcards. Override the port with `PORT=4000 node mock-server.mjs`.
 
 ## Build
 
@@ -145,6 +170,19 @@ The note is appended as a timestamped line; the backend sees it on its next `get
 update_ticket_status  id: "TICKET-001"  status: "in_progress"
 ... implements ...
 update_ticket_status  id: "TICKET-001"  status: "done"
+```
+
+**5. Work in parallel against the contract** (this is the payoff):
+
+```
+# backend session, after writing some contracts:
+generate_types          -> writes ./contracts.generated.ts   (both repos import it)
+generate_mock           -> writes ./mock-server.mjs
+
+# frontend session, before the backend endpoint exists:
+node mock-server.mjs                       # live endpoints matching the contracts
+# ... and import the generated types so a contract change becomes a compile error:
+#   import type { Ticket001Response } from "./contracts.generated.ts";
 ```
 
 ## Notes on design

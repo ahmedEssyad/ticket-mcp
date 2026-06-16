@@ -70,10 +70,19 @@ child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initia
 const tools = await rpc("tools/list", {});
 const names = (tools.result?.tools ?? []).map((t) => t.name).sort();
 check(
-  "tools/list returns 6 expected tools",
+  "tools/list returns 8 expected tools",
   JSON.stringify(names) ===
     JSON.stringify(
-      ["add_note", "create_ticket", "delete_ticket", "get_ticket", "list_tickets", "update_ticket_status"].sort()
+      [
+        "add_note",
+        "create_ticket",
+        "delete_ticket",
+        "generate_mock",
+        "generate_types",
+        "get_ticket",
+        "list_tickets",
+        "update_ticket_status",
+      ].sort()
     ),
   names
 );

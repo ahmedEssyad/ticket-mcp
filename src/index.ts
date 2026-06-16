@@ -5,7 +5,7 @@ import { z } from "zod";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { STATUSES, TicketStore } from "./db.js";
-import { generateTypesFile } from "./contract.js";
+import { generateMockFile, generateTypesFile } from "./contract.js";
 
 /**
  * Local MCP "ticket bridge" server.
@@ -244,6 +244,40 @@ server.registerTool(
       });
     } catch (err) {
       return fail(`Failed to generate types: ${(err as Error).message}`);
+    }
+  }
+);
+
+server.registerTool(
+  "generate_mock",
+  {
+    title: "Generate mock server",
+    description:
+      "Generate a runnable, dependency-free HTTP mock server (a .mjs file) from all ticket contracts that define a path. The frontend session can run it (`node mock-server.mjs`) and develop against live, correctly-shaped endpoints before the backend exists. Routes return example responses; POST/PUT/PATCH routes reject bodies missing required fields with a 400.",
+    inputSchema: {
+      outFile: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Output path (default ./mock-server.mjs)"),
+    },
+  },
+  async (args) => {
+    try {
+      const tickets = store.allFull().filter((t) => t.contract != null);
+      const { code, routes } = generateMockFile(tickets);
+      if (routes.length === 0)
+        return fail("No tickets with a contract path found — nothing to mock");
+      const outFile = resolve(args.outFile ?? "./mock-server.mjs");
+      mkdirSync(dirname(outFile), { recursive: true });
+      writeFileSync(outFile, code, "utf8");
+      return ok({
+        file: outFile,
+        run: `node ${args.outFile ?? "mock-server.mjs"}  (override port with PORT=4000)`,
+        routes,
+      });
+    } catch (err) {
+      return fail(`Failed to generate mock: ${(err as Error).message}`);
     }
   }
 );
