@@ -116,6 +116,27 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "get_ticket",
+  {
+    title: "Get ticket",
+    description:
+      "Get a single ticket in full, including the parsed contract and the notes log.",
+    inputSchema: {
+      id: z.string().min(1).describe("Ticket id, e.g. TICKET-001"),
+    },
+  },
+  async (args) => {
+    try {
+      const ticket = store.get(args.id);
+      if (!ticket) return fail(`Ticket ${args.id} not found`);
+      return ok(ticket);
+    } catch (err) {
+      return fail(`Failed to get ticket: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
