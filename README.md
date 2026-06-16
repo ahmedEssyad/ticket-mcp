@@ -20,6 +20,7 @@ database file**, so state is shared and survives restarts.
 | `delete_ticket` | `id` | confirmation |
 | `generate_types` | optional `id`, optional `outFile` | writes shared TS types + Zod schemas from contracts |
 | `generate_mock` | optional `outFile` | writes a runnable HTTP mock server from contracts |
+| `validate_response` | `id`, `response`, optional `part`, optional `status` | checks a real payload against the contract |
 
 `status` is one of `pending`, `in_progress`, `done`, `blocked`. The optional `contract` is a JSON
 object — `path`, `method`, `request`, `response`, `statusCodes` — plus any extra fields you want.
@@ -46,6 +47,18 @@ every contract that has a `path`. The frontend runs `node mock-server.mjs` and d
 live, correctly-shaped endpoints immediately. Each route returns an example response built from the
 contract; `POST`/`PUT`/`PATCH` routes return `400` for bodies missing required fields, and `:param`
 path segments are matched as wildcards. Override the port with `PORT=4000 node mock-server.mjs`.
+
+**`validate_response`** checks a real payload against the contract, so `done` can mean "verified
+against the spec" instead of self-reported. Pass the ticket `id` and the actual `response` body; it
+returns `{ valid, errors }` with a path-qualified list of mismatches (wrong types, missing required
+fields, bad enum values). Add `status` to also check the HTTP status against the contract's
+`statusCodes`, or `part: "request"` to validate a request body instead. Extra fields not in the
+contract are allowed (APIs commonly add fields); only declared shape violations are reported.
+
+```
+validate_response  id: "TICKET-001"  response: { "id": "u_9", "email": "x@y.com" }  status: 201
+-> { "valid": false, "errors": ["$.active: missing required field"] }
+```
 
 ## Build
 

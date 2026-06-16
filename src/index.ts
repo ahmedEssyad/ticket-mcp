@@ -5,7 +5,7 @@ import { z } from "zod";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { STATUSES, TicketStore } from "./db.js";
-import { generateMockFile, generateTypesFile } from "./contract.js";
+import { generateMockFile, generateTypesFile, validateAgainstContract } from "./contract.js";
 
 /**
  * Local MCP "ticket bridge" server.
@@ -278,6 +278,62 @@ server.registerTool(
       });
     } catch (err) {
       return fail(`Failed to generate mock: ${(err as Error).message}`);
+    }
+  }
+);
+
+server.registerTool(
+  "validate_response",
+  {
+    title: "Validate against contract",
+    description:
+      "Check a real payload against a ticket's contract so 'done' can mean 'verified against the spec', not just self-reported. Validates the given payload against the contract's response (default) or request shape, and optionally checks an HTTP status code against the contract's statusCodes. Returns { valid, errors } — valid:false with a list of mismatches is a normal result, not a tool error.",
+    inputSchema: {
+      id: z.string().min(1).describe("Ticket id, e.g. TICKET-001"),
+      response: z
+        .unknown()
+        .describe("The actual payload to validate (the response body, or request body if part=request)"),
+      part: z
+        .enum(["request", "response"])
+        .optional()
+        .describe("Which contract shape to validate against (default: response)"),
+      status: z
+        .number()
+        .int()
+        .optional()
+        .describe("Optional HTTP status code to check against the contract's statusCodes"),
+    },
+  },
+  async (args) => {
+    try {
+      const ticket = store.get(args.id);
+      if (!ticket) return fail(`Ticket ${args.id} not found`);
+      const contract = ticket.contract as Record<string, unknown> | null;
+      if (contract == null) return fail(`Ticket ${args.id} has no contract to validate against`);
+
+      const part = args.part ?? "response";
+      const shape = contract[part];
+      const errors: string[] = [];
+
+      if (shape == null && args.status == null) {
+        return fail(`Ticket ${args.id} contract has no ${part} shape to validate against`);
+      }
+      if (shape != null) {
+        const result = validateAgainstContract(shape, args.response);
+        errors.push(...result.errors);
+      }
+      if (args.status != null) {
+        const codes = contract.statusCodes;
+        if (Array.isArray(codes) && !codes.includes(args.status)) {
+          errors.push(
+            `status: ${args.status} is not one of the contract's statusCodes ${JSON.stringify(codes)}`
+          );
+        }
+      }
+
+      return ok({ ticket: args.id, part, valid: errors.length === 0, errors });
+    } catch (err) {
+      return fail(`Failed to validate: ${(err as Error).message}`);
     }
   }
 );

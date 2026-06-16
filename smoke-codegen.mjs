@@ -85,6 +85,40 @@ const gt = await call("generate_types", { outFile: TYPES });
 check("generate_types ran", !gt.isError && gt.data?.tickets?.length === 2, gt.data);
 const gm = await call("generate_mock", { outFile: MOCK });
 check("generate_mock ran", !gm.isError && gm.data?.routes?.length === 2, gm.data);
+
+// --- validate_response against both contract styles ------------------------
+// TICKET-001 is the example-shape contract: response { id, email, active }
+const vGood = await call("validate_response", {
+  id: "TICKET-001", response: { id: "u_9", email: "x@y.com", active: false }, status: 201,
+});
+check("validate: matching response + valid status -> valid", vGood.data?.valid === true, vGood.data);
+
+const vMissing = await call("validate_response", {
+  id: "TICKET-001", response: { id: "u_9", email: "x@y.com" },
+});
+check("validate: missing required field -> invalid", vMissing.data?.valid === false, vMissing.data);
+check("validate: error names the missing field", (vMissing.data?.errors ?? []).some((e) => e.includes("active")), vMissing.data?.errors);
+
+const vBadType = await call("validate_response", {
+  id: "TICKET-001", response: { id: 9, email: "x@y.com", active: true },
+});
+check("validate: wrong field type -> invalid", vBadType.data?.valid === false && vBadType.data.errors.some((e) => /expected string/.test(e)), vBadType.data?.errors);
+
+const vBadStatus = await call("validate_response", {
+  id: "TICKET-001", response: { id: "u_9", email: "x@y.com", active: true }, status: 500,
+});
+check("validate: status not in statusCodes -> invalid", vBadStatus.data?.valid === false && vBadStatus.data.errors.some((e) => /status/.test(e)), vBadStatus.data?.errors);
+
+// TICKET-002 is the JSON-Schema contract: required id, role enum [admin, member], optional nickname
+const vEnumOk = await call("validate_response", { id: "TICKET-002", response: { id: "u_1", role: "admin" } });
+check("validate (schema): required + valid enum -> valid", vEnumOk.data?.valid === true, vEnumOk.data);
+
+const vEnumBad = await call("validate_response", { id: "TICKET-002", response: { id: "u_1", role: "ghost" } });
+check("validate (schema): bad enum value -> invalid", vEnumBad.data?.valid === false && vEnumBad.data.errors.some((e) => /one of/.test(e)), vEnumBad.data?.errors);
+
+const vOptional = await call("validate_response", { id: "TICKET-002", response: { id: "u_1", role: "member", nickname: "ace" } });
+check("validate (schema): optional field present is fine", vOptional.data?.valid === true, vOptional.data);
+
 mcp.kill();
 
 // --- 2. compile generated TS with tsc -------------------------------------

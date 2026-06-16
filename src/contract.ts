@@ -318,3 +318,130 @@ server.listen(PORT, () => {
   }));
   return { code, routes: publicRoutes };
 }
+
+// --- runtime validation -----------------------------------------------------
+
+/**
+ * A normalized, validate-able spec node. Both the shape-as-example and the
+ * JSON Schema forms collapse into this so validation has one implementation.
+ */
+type Spec =
+  | { kind: "string" }
+  | { kind: "number" }
+  | { kind: "boolean" }
+  | { kind: "null" }
+  | { kind: "unknown" }
+  | { kind: "enum"; values: unknown[] }
+  | { kind: "array"; items: Spec }
+  | { kind: "object"; props: Record<string, { spec: Spec; required: boolean }> };
+
+function typeName(v: unknown): string {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "array";
+  return typeof v;
+}
+
+function exampleToSpec(v: unknown): Spec {
+  if (v === null) return { kind: "null" };
+  if (Array.isArray(v))
+    return { kind: "array", items: v.length ? exampleToSpec(v[0]) : { kind: "unknown" } };
+  switch (typeof v) {
+    case "string":
+      return { kind: "string" };
+    case "number":
+      return { kind: "number" };
+    case "boolean":
+      return { kind: "boolean" };
+    case "object": {
+      const props: Record<string, { spec: Spec; required: boolean }> = {};
+      // In the example convention every key shown is considered required.
+      for (const k of Object.keys(v as Record<string, unknown>))
+        props[k] = { spec: exampleToSpec((v as Record<string, unknown>)[k]), required: true };
+      return { kind: "object", props };
+    }
+    default:
+      return { kind: "unknown" };
+  }
+}
+
+function schemaToSpec(s: any): Spec {
+  if (Array.isArray(s.enum)) return { kind: "enum", values: s.enum };
+  switch (s.type) {
+    case "string":
+      return { kind: "string" };
+    case "integer":
+    case "number":
+      return { kind: "number" };
+    case "boolean":
+      return { kind: "boolean" };
+    case "null":
+      return { kind: "null" };
+    case "array":
+      return { kind: "array", items: s.items ? schemaToSpec(s.items) : { kind: "unknown" } };
+    case "object":
+    default: {
+      const props: Record<string, { spec: Spec; required: boolean }> = {};
+      const required: string[] = Array.isArray(s.required) ? s.required : [];
+      const properties: Record<string, any> = s.properties || {};
+      for (const k of Object.keys(properties))
+        props[k] = { spec: schemaToSpec(properties[k]), required: required.includes(k) };
+      return { kind: "object", props };
+    }
+  }
+}
+
+function toSpec(part: unknown): Spec {
+  return isJsonSchema(part) ? schemaToSpec(part) : exampleToSpec(part);
+}
+
+function validate(spec: Spec, value: unknown, path: string, errors: string[]): void {
+  switch (spec.kind) {
+    case "unknown":
+      return;
+    case "string":
+    case "number":
+    case "boolean":
+      if (typeName(value) !== spec.kind)
+        errors.push(`${path}: expected ${spec.kind}, got ${typeName(value)}`);
+      return;
+    case "null":
+      if (value !== null) errors.push(`${path}: expected null, got ${typeName(value)}`);
+      return;
+    case "enum":
+      if (!spec.values.some((x) => x === value))
+        errors.push(`${path}: expected one of ${JSON.stringify(spec.values)}, got ${JSON.stringify(value)}`);
+      return;
+    case "array":
+      if (!Array.isArray(value)) {
+        errors.push(`${path}: expected array, got ${typeName(value)}`);
+        return;
+      }
+      value.forEach((el, i) => validate(spec.items, el, `${path}[${i}]`, errors));
+      return;
+    case "object":
+      if (typeName(value) !== "object") {
+        errors.push(`${path}: expected object, got ${typeName(value)}`);
+        return;
+      }
+      for (const [k, info] of Object.entries(spec.props)) {
+        const has = Object.prototype.hasOwnProperty.call(value, k);
+        if (!has) {
+          if (info.required) errors.push(`${path}.${k}: missing required field`);
+          continue;
+        }
+        validate(info.spec, (value as Record<string, unknown>)[k], `${path}.${k}`, errors);
+      }
+      // Extra keys not in the spec are allowed — APIs commonly add fields.
+      return;
+  }
+}
+
+/** Validate a payload against one part (request/response) of a contract. */
+export function validateAgainstContract(
+  part: unknown,
+  value: unknown
+): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  validate(toSpec(part), value, "$", errors);
+  return { valid: errors.length === 0, errors };
+}
