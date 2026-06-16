@@ -181,6 +181,26 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "delete_ticket",
+  {
+    title: "Delete ticket",
+    description: "Permanently delete a ticket by id.",
+    inputSchema: {
+      id: z.string().min(1).describe("Ticket id, e.g. TICKET-001"),
+    },
+  },
+  async (args) => {
+    try {
+      const removed = store.delete(args.id);
+      if (!removed) return fail(`Ticket ${args.id} not found`);
+      return ok({ deleted: true, id: args.id });
+    } catch (err) {
+      return fail(`Failed to delete ticket: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
