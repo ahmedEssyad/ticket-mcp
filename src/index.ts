@@ -159,6 +159,28 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "add_note",
+  {
+    title: "Add note",
+    description:
+      "Append a timestamped note to a ticket without overwriting existing notes. Use this to ask questions or flag issues back to the ticket's author.",
+    inputSchema: {
+      id: z.string().min(1).describe("Ticket id, e.g. TICKET-001"),
+      note: z.string().min(1).describe("The note text to append"),
+    },
+  },
+  async (args) => {
+    try {
+      const ticket = store.addNote(args.id, args.note);
+      if (!ticket) return fail(`Ticket ${args.id} not found`);
+      return ok(ticket);
+    } catch (err) {
+      return fail(`Failed to add note: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
