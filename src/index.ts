@@ -94,6 +94,28 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "list_tickets",
+  {
+    title: "List tickets",
+    description:
+      "List ticket summaries (id, title, status, created_by, created_at), optionally filtered by status. Does not include descriptions or contracts — use get_ticket for full detail.",
+    inputSchema: {
+      status: statusEnum
+        .optional()
+        .describe("Optional filter: pending | in_progress | done | blocked"),
+    },
+  },
+  async (args) => {
+    try {
+      const tickets = store.list(args.status);
+      return ok({ count: tickets.length, tickets });
+    } catch (err) {
+      return fail(`Failed to list tickets: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
