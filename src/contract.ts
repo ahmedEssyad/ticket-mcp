@@ -188,3 +188,133 @@ export function generateTypesFile(tickets: Ticket[]): string {
 
   return out.join("\n");
 }
+
+// --- mock server generation -------------------------------------------------
+
+export interface MockRoute {
+  method: string;
+  path: string;
+  ticket: string;
+  status: number;
+}
+
+interface InternalRoute extends MockRoute {
+  segments: string[];
+  example: unknown;
+  requiredKeys: string[];
+  validateBody: boolean;
+}
+
+function pickStatus(codes: unknown, method: string): number {
+  if (Array.isArray(codes)) {
+    const success = codes.find((c) => typeof c === "number" && c >= 200 && c < 300);
+    if (typeof success === "number") return success;
+  }
+  return method === "POST" ? 201 : 200;
+}
+
+/** Extract the HTTP request body shape from a contract's `request` part. */
+function requestBodyPart(request: any): unknown {
+  if (request && typeof request === "object" && !Array.isArray(request)) {
+    if ("body" in request) return request.body;
+    if (request.properties && request.properties.body) return request.properties.body;
+  }
+  return request;
+}
+
+export function generateMockFile(tickets: Ticket[]): { code: string; routes: MockRoute[] } {
+  const routes: InternalRoute[] = [];
+
+  for (const t of tickets) {
+    const c: any = t.contract;
+    if (!c || !c.path) continue;
+    const method = String(c.method || "GET").toUpperCase();
+    const segments = String(c.path).split("/").filter(Boolean);
+    const res = analyzePart(c.response);
+    const body = analyzePart(requestBodyPart(c.request));
+    const status = pickStatus(c.statusCodes, method);
+    routes.push({
+      method,
+      path: c.path,
+      ticket: t.id,
+      status,
+      segments,
+      example: res ? res.example : {},
+      requiredKeys: body?.requiredKeys ?? [],
+      validateBody:
+        ["POST", "PUT", "PATCH"].includes(method) && (body?.requiredKeys?.length ?? 0) > 0,
+    });
+  }
+
+  const routeData = routes.map((r) => ({
+    method: r.method,
+    segments: r.segments,
+    ticket: r.ticket,
+    status: r.status,
+    example: r.example,
+    requiredKeys: r.requiredKeys,
+    validateBody: r.validateBody,
+  }));
+
+  const code = `// AUTO-GENERATED mock server from ticket contracts by ticket-mcp. Do not edit by hand.
+// Regenerate with the \`generate_mock\` MCP tool.  Run with:  node mock-server.mjs   (override port with PORT=4000)
+import { createServer } from "node:http";
+
+const PORT = Number(process.env.PORT) || 3001;
+const routes = ${JSON.stringify(routeData, null, 2)};
+
+function matches(route, method, parts) {
+  if (route.method !== method) return false;
+  if (route.segments.length !== parts.length) return false;
+  return route.segments.every((seg, i) => seg.startsWith(":") || seg === parts[i]);
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const parts = url.pathname.split("/").filter(Boolean);
+  let raw = "";
+  req.on("data", (chunk) => (raw += chunk));
+  req.on("end", () => {
+    res.setHeader("content-type", "application/json");
+    const route = routes.find((r) => matches(r, req.method, parts));
+    if (!route) {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: \`No mock route for \${req.method} \${url.pathname}\` }));
+      return;
+    }
+    if (route.validateBody) {
+      let parsed;
+      try {
+        parsed = raw ? JSON.parse(raw) : {};
+      } catch {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Invalid JSON body", contract: route.ticket }));
+        return;
+      }
+      const missing = route.requiredKeys.filter((k) => !(k in parsed));
+      if (missing.length) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Missing required fields", fields: missing, contract: route.ticket }));
+        return;
+      }
+    }
+    res.statusCode = route.status;
+    res.setHeader("x-mock-ticket", route.ticket);
+    res.end(JSON.stringify(route.example, null, 2));
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(\`[mock] listening on http://localhost:\${PORT} — \${routes.length} route(s) from ticket contracts\`);
+  for (const r of routes) console.log(\`  \${r.method.padEnd(6)} /\${r.segments.join("/")}  -> \${r.status} (\${r.ticket})\`);
+});
+`;
+
+  const publicRoutes: MockRoute[] = routes.map((r) => ({
+    method: r.method,
+    path: r.path,
+    ticket: r.ticket,
+    status: r.status,
+  }));
+  return { code, routes: publicRoutes };
+}
