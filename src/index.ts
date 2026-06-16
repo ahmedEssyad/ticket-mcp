@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { STATUSES, TicketStore } from "./db.js";
+
+/**
+ * Local MCP "ticket bridge" server.
+ *
+ * Two separate Claude Code sessions (e.g. one on a backend, one on a frontend)
+ * connect to this server over stdio and share implementation tickets through a
+ * single SQLite file. The backend writes tickets describing API contracts; the
+ * frontend reads them, implements against them, and leaves notes back.
+ */
+
+const store = new TicketStore();
+
+const server = new McpServer({
+  name: "ticket-mcp",
+  version: "1.0.0",
+});
+
+// --- shared input fragments -------------------------------------------------
+
+const statusEnum = z.enum(STATUSES);
+
+/**
+ * The optional contract blob. Structured for the common API-contract case but
+ * passthrough so the backend can attach extra fields without rejection.
+ */
+const contractSchema = z
+  .object({
+    path: z.string().describe("Endpoint path, e.g. /api/users/:id").optional(),
+    method: z
+      .enum(["GET", "POST", "PUT", "PATCH", "DELETE"])
+      .describe("HTTP method")
+      .optional(),
+    request: z.unknown().describe("Request shape (body/query/params)").optional(),
+    response: z.unknown().describe("Response shape").optional(),
+    statusCodes: z
+      .array(z.number().int())
+      .describe("Expected HTTP status codes, e.g. [200, 404]")
+      .optional(),
+  })
+  .passthrough();
+
+/** Wrap a handler result object as MCP text content. */
+function ok(payload: unknown) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+  };
+}
+
+/** Return a graceful, non-throwing error result with a clear message. */
+function fail(message: string) {
+  return {
+    isError: true,
+    content: [{ type: "text" as const, text: JSON.stringify({ error: message }, null, 2) }],
+  };
+}
+
+// --- tools ------------------------------------------------------------------
+
+// --- startup ----------------------------------------------------------------
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  // IMPORTANT: log only to stderr. stdout is the MCP JSON-RPC channel.
+  console.error(`[ticket-mcp] ready — db: ${store.dbPath}`);
+}
+
+main().catch((err) => {
+  console.error("[ticket-mcp] fatal:", err);
+  process.exit(1);
+});
