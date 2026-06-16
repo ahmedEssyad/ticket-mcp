@@ -137,6 +137,28 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "update_ticket_status",
+  {
+    title: "Update ticket status",
+    description:
+      "Update a ticket's status (pending | in_progress | done | blocked) and bump its updated_at timestamp.",
+    inputSchema: {
+      id: z.string().min(1).describe("Ticket id, e.g. TICKET-001"),
+      status: statusEnum.describe("New status"),
+    },
+  },
+  async (args) => {
+    try {
+      const ticket = store.updateStatus(args.id, args.status);
+      if (!ticket) return fail(`Ticket ${args.id} not found`);
+      return ok(ticket);
+    } catch (err) {
+      return fail(`Failed to update status: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
