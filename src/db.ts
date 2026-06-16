@@ -95,6 +95,7 @@ export class TicketStore {
   private readonly stmtGetById: Database.Statement;
   private readonly stmtListAll: Database.Statement;
   private readonly stmtListByStatus: Database.Statement;
+  private readonly stmtListAllFull: Database.Statement;
   private readonly stmtUpdateStatus: Database.Statement;
   private readonly stmtAppendNote: Database.Statement;
   private readonly stmtDelete: Database.Statement;
@@ -129,6 +130,7 @@ export class TicketStore {
     this.stmtListByStatus = this.db.prepare(
       `SELECT id, title, status, created_by, created_at FROM tickets WHERE status = ? ORDER BY seq ASC`
     );
+    this.stmtListAllFull = this.db.prepare(`SELECT * FROM tickets ORDER BY seq ASC`);
     this.stmtUpdateStatus = this.db.prepare(
       `UPDATE tickets SET status = @status, updated_at = @updated_at WHERE id = @id`
     );
@@ -204,6 +206,12 @@ export class TicketStore {
       ? (this.stmtListByStatus.all(status) as TicketSummary[])
       : (this.stmtListAll.all() as TicketSummary[]);
     return rows;
+  }
+
+  /** Fetch all tickets in full (used by the code generators). */
+  allFull(): Ticket[] {
+    const rows = this.stmtListAllFull.all() as TicketRow[];
+    return rows.map(rowToTicket);
   }
 
   /** Update status + updated_at. Returns the updated ticket, or null if not found. */
