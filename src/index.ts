@@ -2,7 +2,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { STATUSES, TicketStore } from "./db.js";
+import { generateTypesFile } from "./contract.js";
 
 /**
  * Local MCP "ticket bridge" server.
@@ -197,6 +200,50 @@ server.registerTool(
       return ok({ deleted: true, id: args.id });
     } catch (err) {
       return fail(`Failed to delete ticket: ${(err as Error).message}`);
+    }
+  }
+);
+
+server.registerTool(
+  "generate_types",
+  {
+    title: "Generate TypeScript types",
+    description:
+      "Generate shared TypeScript types + matching Zod schemas from ticket contracts and write them to a file. Both sessions import the same file, so a contract change breaks compilation on whichever side is now wrong instead of failing silently at runtime. Pass an id for one ticket, or omit it for all tickets that have a contract.",
+    inputSchema: {
+      id: z.string().min(1).optional().describe("Optional: generate for a single ticket id"),
+      outFile: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Output path (default ./contracts.generated.ts)"),
+    },
+  },
+  async (args) => {
+    try {
+      let tickets;
+      if (args.id) {
+        const t = store.get(args.id);
+        if (!t) return fail(`Ticket ${args.id} not found`);
+        if (t.contract == null)
+          return fail(`Ticket ${args.id} has no contract to generate types from`);
+        tickets = [t];
+      } else {
+        tickets = store.allFull().filter((t) => t.contract != null);
+        if (tickets.length === 0) return fail("No tickets with contracts found");
+      }
+      const code = generateTypesFile(tickets);
+      const outFile = resolve(args.outFile ?? "./contracts.generated.ts");
+      mkdirSync(dirname(outFile), { recursive: true });
+      writeFileSync(outFile, code, "utf8");
+      return ok({
+        file: outFile,
+        tickets: tickets.map((t) => t.id),
+        bytes: Buffer.byteLength(code),
+        preview: code.split("\n").slice(0, 30).join("\n"),
+      });
+    } catch (err) {
+      return fail(`Failed to generate types: ${(err as Error).message}`);
     }
   }
 );
