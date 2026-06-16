@@ -61,6 +61,39 @@ function fail(message: string) {
 
 // --- tools ------------------------------------------------------------------
 
+server.registerTool(
+  "create_ticket",
+  {
+    title: "Create ticket",
+    description:
+      "Create a new ticket describing an API contract or piece of work. Returns the new ticket including its auto-generated id (e.g. TICKET-001).",
+    inputSchema: {
+      title: z.string().min(1).describe("Short summary of the ticket"),
+      description: z.string().min(1).describe("Free-text full spec"),
+      contract: contractSchema
+        .optional()
+        .describe("Optional API contract: path, method, request/response shapes, status codes"),
+      created_by: z
+        .string()
+        .min(1)
+        .describe('Label for who created it, e.g. "backend"'),
+    },
+  },
+  async (args) => {
+    try {
+      const ticket = store.create({
+        title: args.title,
+        description: args.description,
+        contract: args.contract ?? null,
+        created_by: args.created_by,
+      });
+      return ok(ticket);
+    } catch (err) {
+      return fail(`Failed to create ticket: ${(err as Error).message}`);
+    }
+  }
+);
+
 // --- startup ----------------------------------------------------------------
 
 async function main() {
